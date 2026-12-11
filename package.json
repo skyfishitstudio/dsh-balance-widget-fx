@@ -1,11 +1,12 @@
 {
   "name": "dsh-balance-widget-fx",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Balance & cost widget for DeepSeek Harness with multi-currency amounts (CNY/USD/RUB), Russian number formatting and a live USD-based FX feed. A fork of dsh-balance-widget 0.6.4 (MIT).",
   "type": "module",
   "main": "lib/index.js",
   "files": [
     "lib",
+    "scripts",
     "cordis.patch.yml",
     "README.md",
     "CHANGELOG.md",
@@ -57,5 +58,8 @@
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "test": "node scripts/test.mjs"
   }
 }
