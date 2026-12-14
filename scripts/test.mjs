@@ -82,6 +82,7 @@ await check("readQwenMoney: читает счёт, долг и сутки", asyn
 		bill: { month: "2026-12", usd: 20.037, rub: 1658 },
 		debt: { rub: 0 },
 		todayBill: { rub: 233, usd: 2.809, since: "2026-12-10 23:51" },
+		yesterdayBill: { rub: 400, usd: 4.861 },
 	}), "utf8");
 	try {
 		const q = await readQwenMoney(file);
@@ -90,6 +91,8 @@ await check("readQwenMoney: читает счёт, долг и сутки", asyn
 		assert.equal(q.billRub, 1658);
 		assert.equal(q.debtRub, 0);
 		assert.equal(q.todayRub, 233);
+		assert.equal(q.yesterdayRub, 400);
+		assert.equal(q.yesterdayUsd, 4.861);
 		assert.equal(q.since, "2026-12-10 23:51");
 		assert.equal(q.at, "11.12.2026, 20:21");
 	} finally {
