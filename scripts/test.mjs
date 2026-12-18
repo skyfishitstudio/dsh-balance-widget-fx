@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { API, Config, inject, name, isDeepSeekSpendRow, spendToday } from "../lib/index.js";
+import { API, Config, inject, name, isDeepSeekSpendRow, qwenMoneyFromData, readQwenMoney, spendToday } from "../lib/index.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const passed = [];
@@ -58,7 +58,8 @@ await check("конфиг: дефолты на месте", () => {
 	assert.equal(v.lowThreshold, 5);
 	assert.equal(v.criticalThreshold, 1);
 	assert.equal(v.balanceBaseURL, "https://api.deepseek.com");
-	assert.equal(v.qwenDataFile, undefined, "Qwen-полей в конфиге баланса быть не должно");
+	assert.equal(v.qwenDataFile, "", "qwenDataFile по умолчанию пуст");
+	assert.equal(v.qwenDataUrl, "https://aorus.skyfish.ru/expenses/qwen/data.json", "общий JSON Qwen с портала по умолчанию");
 	assert.equal(v.spendDbPath, "", "путь к SQLite-индексу расхода по умолчанию пуст");
 });
 
@@ -72,6 +73,58 @@ await check("версия в package.json и README совпадает", () => {
 });
 
 // --- индекс расхода: модель/провайдер и фильтр DeepSeek (18.12.2026) ---
+await check("qwenMoneyFromData: поля сторожа → вторая строка карточки", () => {
+	const q = qwenMoneyFromData({
+		generatedAtMsk: "18.12.2026, 16:49",
+		bill: { month: "2026-12", usd: 40.811, rub: 3399 },
+		debt: { rub: 0 },
+		todayBill: { rub: 18, usd: 0.213, since: "2026-12-17 23:21" },
+		yesterdayBill: { rub: 908, usd: 10.899 }
+	});
+	assert.equal(q.month, "2026-12");
+	assert.equal(q.billUsd, 40.811);
+	assert.equal(q.billRub, 3399);
+	assert.equal(q.debtRub, 0);
+	assert.equal(q.todayRub, 18);
+	assert.equal(q.yesterdayRub, 908);
+	assert.equal(q.since, "2026-12-17 23:21");
+});
+
+await check("readQwenMoney: локальный файл, иначе общий URL (портал)", async () => {
+	const http = await import("node:http");
+	const file = path.join(os.tmpdir(), "dshbw-qwen-" + process.pid + ".json");
+	const payload = {
+		generatedAtMsk: "18.12.2026, 16:49",
+		bill: { month: "2026-12", usd: 40.811, rub: 3399 },
+		debt: { rub: 0 },
+		todayBill: { rub: 18, usd: 0.213, since: "2026-12-17 23:21" },
+		yesterdayBill: { rub: 908, usd: 10.899 }
+	};
+	let hits = 0;
+	const server = http.createServer((req, res) => {
+		hits++;
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(JSON.stringify(payload));
+	});
+	try {
+		fs.writeFileSync(file, JSON.stringify(payload), "utf8");
+		const local = await readQwenMoney(file, "");
+		assert.equal(local.billRub, 3399);
+		assert.equal(local.yesterdayRub, 908);
+		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const port = server.address().port;
+		// локального файла нет → берём общий JSON по URL
+		const remote = await readQwenMoney(file + ".missing", `http://127.0.0.1:${port}/data.json`);
+		assert.equal(remote.billUsd, 40.811);
+		assert.equal(hits, 1);
+		// когда нет ничего — null, без исключения
+		assert.equal(await readQwenMoney("", ""), null);
+	} finally {
+		await new Promise((resolve) => server.close(resolve));
+		try { fs.rmSync(file, { force: true }); } catch { /* */ }
+	}
+});
+
 const USAGE_V2 = `CREATE TABLE usage (
 	file TEXT NOT NULL, seq INTEGER NOT NULL, session TEXT NOT NULL, time INTEGER NOT NULL,
 	model TEXT NOT NULL, provider TEXT NOT NULL DEFAULT '',

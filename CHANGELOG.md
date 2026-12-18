@@ -6,6 +6,33 @@
 
 
 
+## 0.12.0 — 18.12.2026
+
+DeepSeek и Qwen снова в одной карточке и одном плагине; Qwen работает и на машинах без своего сторожа.
+
+- Блок Qwen возвращён в `lib/client.js` и `lib/index.js` второй строкой той же
+  карточки (как в 0.9.0): `−40.81 $ ≈ 3 399 ₽ · сегодня 18 ₽ · вчера 908 ₽`.
+  Отдельный `dsh-qwen-widget` больше не нужен (из профиля AORUS выключен через
+  `plugin_manager`; исходники остались в `D:\Agents\work\deepseek_harness\dsh-qwen-widget`).
+- Хост снова отдаёт `qwen` в `GET /api/dsh-balance/today-cost` (`readQwenMoney`).
+  `qwen` приходит и в ответе 502, если DeepSeek-индекс недоступен; клиент сохраняет
+  строку Qwen в этом случае.
+- `qwenDataFile` — локальный JSON сторожа (AORUS: `D:\Work\expenses\qwen\data.json`).
+  Если путь пуст или файла нет — берётся общий JSON с портала:
+  `qwenDataUrl` (по умолчанию `https://aorus.skyfish.ru/expenses/qwen/data.json`,
+  проверен HTTP 200 18.12.2026). Общий счёт один на аккаунт Alibaba — на всех
+  машинах одинаковые числа; сегодня/вчера — дельты BSS-счёта, не оценка по логам.
+- Таймаут запроса общего JSON — 7 с; при недоступности — `qwen=null`, строка «—»,
+  остальная карточка работает. Других сетевых вызовов в обработчиках карточки нет
+  (кроме штатного запроса баланса DeepSeek).
+- Конфиг: добавлены `qwenDataFile` и `qwenDataUrl`; `spendDbPath`/фильтр DeepSeek из
+  0.11.1 без изменений.
+
+Проверено: `node scripts/test.mjs` → 10 ok, 0 fail (включая `readQwenMoney` из файла и
+через локальный HTTP-стенд, `qwenMoneyFromData`); `/api/dsh-qwen/money` (отдельный
+плагин) отдавал billUsd 40.811 / billRub 3 399 / todayRub 18 / yesterdayRub 908;
+после перезагрузки плагина строка Qwen приходит в ответе `/api/dsh-balance/today-cost`.
+
 ## 0.11.1 — 18.12.2026
 
 Учёт DeepSeek по индексу считает только DeepSeek; индексатор читает модель/провайдер и все логи сессий.

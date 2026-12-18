@@ -4,10 +4,11 @@
 левого сайдбара. Суммы в трёх валютах — **¥, $ и ₽**; видно остаток и сколько
 потрачено за сегодня.
 
-Версия: 0.11.1
+Версия: 0.12.0
 
-Блок Qwen (счёт Alibaba) вынесен в отдельный плагин `dsh-qwen-widget`; здесь
-только DeepSeek.
+Одна карточка в подвале сайдбара — две строки: DeepSeek и Qwen (счёт Alibaba).
+Блок Qwen возвращён в этот же плагин (0.12.0); отдельный `dsh-qwen-widget`
+упразднён — на машинах, где он ещё включён, его нужно выключить.
 
 Форк [dsh-balance-widget](https://github.com/LL-cmyk-so/dsh-balance-widget) 0.6.4
 (лицензия MIT, автор оригинала — LL-cmyk-so). Исходники форка живут в `lib/*.js`
@@ -44,6 +45,8 @@
 | `lowThreshold` | number | `5` | ниже — предупреждение (жёлтый) |
 | `criticalThreshold` | number | `1` | ниже — тревога (красный) |
 | `spendDbPath` | string | `""` | путь к SQLite-индексу расхода (`spend.sqlite`); пусто — цифры стоимости недоступны |
+| `qwenDataFile` | string | `""` | локальный JSON сторожа Qwen (AORUS: `D:\Work\expenses\qwen\data.json`); пусто — берётся URL |
+| `qwenDataUrl` | string | `https://aorus.skyfish.ru/expenses/qwen/data.json` | общий JSON Qwen с портала, если локального файла нет (так работают офис и сервер без своего сторожа) |
 
 Пример записи в `cordis.patch.yml` профиля:
 
@@ -52,7 +55,12 @@
   name: "dsh-balance-widget-fx"
   config:
     spendDbPath: 'C:\Users\79222\Documents\deepseek-harness\default-workspace\projects\watchers\state\spend.sqlite'
+    qwenDataFile: 'D:\Work\expenses\qwen\data.json'
 ```
+
+Строка Qwen: `−39.07 $ ≈ 3 271 ₽` (месячный счёт Alibaba, знак «минус» — деньги к оплате) ·
+`сегодня 18 ₽` · `вчера 908 ₽` — суммы BSS/сторожа, не оценки по логам. Если нет ни
+локального файла, ни ответа портала — строка показывает «—», карточка DeepSeek работает.
 
 ## Индекс расхода (`spend.sqlite`)
 
