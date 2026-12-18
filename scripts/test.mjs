@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { API, Config, inject, name, isDeepSeekSpendRow, qwenMoneyFromData, readQwenMoney, spendToday } from "../lib/index.js";
+import { API, Config, apply, inject, name, isDeepSeekSpendRow, qwenMoneyFromData, readQwenMoney, spendToday } from "../lib/index.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const passed = [];
@@ -122,6 +122,41 @@ await check("readQwenMoney: локальный файл, иначе общий U
 	} finally {
 		await new Promise((resolve) => server.close(resolve));
 		try { fs.rmSync(file, { force: true }); } catch { /* */ }
+	}
+});
+
+await check("apply: 5 маршрутов, today-cost отдаёт qwen даже без DeepSeek-индекса", async () => {
+	const prevFetch = globalThis.fetch;
+	globalThis.fetch = async () => { throw new Error("offline"); };
+	const routes = [];
+	let registeredEffect;
+	const ctx = {
+		webServer: { register: (r) => { routes.push(r); return () => {}; } },
+		effect: (fn) => { registeredEffect = fn; },
+		get: () => undefined,
+		logger: undefined
+	};
+	const qfile = path.join(os.tmpdir(), "dshbw-qwen-int-" + process.pid + ".json");
+	fs.writeFileSync(qfile, JSON.stringify({
+		generatedAtMsk: "18.12.2026, 16:49",
+		bill: { month: "2026-12", usd: 40.811, rub: 3399 },
+		debt: { rub: 0 },
+		todayBill: { rub: 18 },
+		yesterdayBill: { rub: 908 }
+	}), "utf8");
+	try {
+		apply(ctx, { spendDbPath: path.join(os.tmpdir(), "no-such-spend-" + process.pid + ".sqlite"), qwenDataFile: qfile, qwenDataUrl: "" });
+		assert.equal(routes.length, 5);
+		const route = routes.find((r) => r.path === API.todayCost);
+		const res = { status: 0, body: "", writeHead(s) { this.status = s; }, end(b) { this.body = String(b); } };
+		await route.handler({ method: "GET", socket: { remoteAddress: "127.0.0.1" }, url: "/api/dsh-balance/today-cost" }, res);
+		const body = JSON.parse(res.body);
+		assert.equal(res.status, 502, "без индекса DeepSeek маршрут отвечает 502");
+		assert.equal(body.qwen?.billRub, 3399, "строка Qwen приезжает и в ошибке");
+	} finally {
+		globalThis.fetch = prevFetch;
+		try { const cleanup = registeredEffect?.(); if (typeof cleanup === "function") cleanup(); } catch { /* */ }
+		try { fs.rmSync(qfile, { force: true }); } catch { /* */ }
 	}
 });
 
