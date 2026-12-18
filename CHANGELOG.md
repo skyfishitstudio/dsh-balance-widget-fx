@@ -6,9 +6,9 @@
 
 
 
-## 0.11.0 — 18.12.2026
+## 0.11.1 — 18.12.2026
 
-Учёт DeepSeek по индексу считает только DeepSeek; исправлено чтение модели в индексаторе.
+Учёт DeepSeek по индексу считает только DeepSeek; индексатор читает модель/провайдер и все логи сессий.
 
 - `spend-index.mjs`: модель и провайдер берутся из `data.message.source.model` /
   `data.message.source.provider` события `assistant/message` (раньше читался
@@ -16,26 +16,40 @@
   добавлена колонка `provider`; схема версии 2 (`PRAGMA user_version = 2`).
   Старый индекс при первом открытии чистится и пересевается: `refreshIndex`
   проходит логи заново (skip по size/mtime старые строки не перезаписал бы).
+- `spend-index.mjs`: индексируются все `session.v4.jsonl.zstd`, включая 246 логов
+  в папках сессий без префикса `session-` (просто UUID). Раньше они отбрасывались —
+  терялись 33 вызова qwen3-vl-plus, 83 qwen3.8-flash и часть DeepSeek-вызовов.
+  Итог: 597 файлов, 133 870 строк (до этого 351 файл / 131 769 строк).
 - `dsh-balance-widget-fx`: `/today-cost`, `/active-cost`, `/last-cost` и
   `deepseek_billing` берут в расчёт только строки DeepSeek-провайдера
   (`deepseek-account`, `deepseek-official`); строки `qwen`, `ollama`, `bitrix24`
   больше не считаются по цене deepseek-flash. «Последний запрос»/активная сессия
-  выбираются среди DeepSeek-строк. Старый индекс без `provider` — ошибка
-  «spend index is outdated: rebuild with current spend-index.mjs», а не нули.
+  выбираются среди DeepSeek-строк. Поиск рабочей области и сессии принимает оба
+  имени каталога лога: `session-<uuid>` и `<uuid>`. Старый индекс без `provider` —
+  ошибка «spend index is outdated: rebuild with current spend-index.mjs», а не нули.
 - Сторож Qwen `spend-alibaba.mjs`: фильтр по `provider = 'qwen'` (локальные
-  `ollama/qwen3.5:9b-local`, `qwen2.5:3b-instruct` не считаются расходом
-  Alibaba); добавлена цена `qwen3-vl-plus` (Singapore, Input≤32k: $0.2 вход /
-  $1.6 выход / $0.02 кэш-чтение). BSS-поля Qwen (`billUsd/billRub/todayRub/
-  yesterdayRub`) не менялись.
+  `ollama/qwen3.5:9b-local`, `qwen2.5:3b-instruct` не считаются расходом Alibaba);
+  добавлена цена `qwen3-vl-plus` (Singapore, Input≤32k: $0.2 вход / $1.6 выход /
+  $0.02 кэш-чтение). BSS-поля Qwen (`billUsd/billRub/todayRub/yesterdayRub`) не
+  менялись.
 - peer-зависимости и клиент не менялись.
 
-Проверено на AORUS 18.12.2026: `node scripts/test.mjs` → 7 ok, 0 fail (фильтр
-DeepSeek-строк в spendToday, qwen/ollama мимо, старый индекс → ошибка); индекс
-пересеян (131 769 строк, 351 файл), в `usage` модели `deepseek-flash`,
-`deepseek-v4-pro`, `qwen3.8-flash`, `qwen4-35b-a3b`, `qwen3.8-max`, `qwen4-max`,
-`qwen3-vl-plus`; `spend-alibaba.mjs --hours 24 --json` → qwen3.8-flash, `tokensRub 9.5`;
-декабрь по логам ≈ 2 344 ₽ (сходится с независимым сканом kven ≈ $28.1);
-`spendToday` на живом индексе → DeepSeek-only 11.29 CNY за сегодня.
+Проверено на AORUS 18.12.2026: `node scripts/test.mjs` → 8 ok, 0 fail (фильтр
+DeepSeek-строк в spendToday, qwen/ollama мимо, сессия в папке `<uuid>`, старый
+индекс → ошибка); индекс пересеян: 597 файлов, 133 870 строк, модели
+`deepseek-flash`, `deepseek-v4-pro`, `qwen3.8-flash`, `qwen4-35b-a3b`,
+`qwen3.8-max`, `qwen4-max`, `qwen3-vl-plus`; qwen-вызовы за декабрь по логам:
+flash 3 393, 35b-a3b 3 009, 3.8-max 36, qwen4-max 14, vl-plus 33 — совпало с
+независимым сканом kven (6 485 вызовов); декабрь по логам $27.41 ≈ 2 283 ₽
+(у kven ≈ $28.1). `spend-alibaba.mjs --hours 24 --json` → qwen3.8-flash, tokensRub 9.5;
+`data.json` today.rub 0 → 9.5 ₽; маршруты `/active-cost`, `/last-cost`, `/today-cost`
+в офлайн-вызове с живым индексом → 200, DeepSeek-only; `/api/dsh-qwen/money` →
+billUsd 40.811 / billRub 3 399 / todayRub 18 / yesterdayRub 908.
+
+## 0.11.0 — 18.12.2026
+
+Первый выпуск исправления того же дня (модель/провайдер из `message.source`,
+DeepSeek-фильтр, фильтр провайдера в Qwen-оценке). Полный состав и проверка — в 0.11.1.
 
 ## 0.10.0 — 14.12.2026
 

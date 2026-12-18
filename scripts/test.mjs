@@ -111,6 +111,26 @@ await check("spendToday: в итог DeepSeek идут только DeepSeek-с�
 	}
 });
 
+await check("spendToday: сессия в папке без префикса session- тоже находится", async () => {
+	const dbPath = path.join(os.tmpdir(), "dshbw-spend-bare-" + process.pid + ".sqlite");
+	try {
+		const db = new DatabaseSync(dbPath);
+		db.exec(USAGE_V2);
+		db.exec("PRAGMA user_version = 2");
+		const ins = db.prepare("INSERT INTO usage (file, seq, session, time, model, provider, input, cache_read, cache_write, output) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+		const now = Date.now();
+		const bare = "0b0a1207-aaaa-4bbb-8ccc-1234567890ab";
+		ins.run("ws\\" + bare + "\\session.v4.jsonl.zstd", 1, bare, now, "deepseek-flash", "deepseek-account", 1000000, 0, 0, 5000);
+		db.close();
+		const res = await spendToday({ spendDbPath: dbPath }, bare);
+		assert.equal(res.ok, true, res.error);
+		assert.equal(res.value.workspace.inputTokens, 1000000);
+		assert.ok(res.value.workspace.cost > 0, "рабочая область должна посчитаться по голому uuid");
+	} finally {
+		try { fs.rmSync(dbPath, { force: true }); } catch { /* */ }
+	}
+});
+
 await check("spendToday: старый индекс без provider — ошибка, а не нули", async () => {
 	const dbPath = path.join(os.tmpdir(), "dshbw-spend-v1-" + process.pid + ".sqlite");
 	try {
