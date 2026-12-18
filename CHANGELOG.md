@@ -6,6 +6,54 @@
 
 
 
+## 0.11.0 — 18.12.2026
+
+Учёт DeepSeek по индексу считает только DeepSeek; исправлено чтение модели в индексаторе.
+
+- `spend-index.mjs`: модель и провайдер берутся из `data.message.source.model` /
+  `data.message.source.provider` события `assistant/message` (раньше читался
+  несуществующий `data.model` — в индексе все строки были `default`). В `usage`
+  добавлена колонка `provider`; схема версии 2 (`PRAGMA user_version = 2`).
+  Старый индекс при первом открытии чистится и пересевается: `refreshIndex`
+  проходит логи заново (skip по size/mtime старые строки не перезаписал бы).
+- `dsh-balance-widget-fx`: `/today-cost`, `/active-cost`, `/last-cost` и
+  `deepseek_billing` берут в расчёт только строки DeepSeek-провайдера
+  (`deepseek-account`, `deepseek-official`); строки `qwen`, `ollama`, `bitrix24`
+  больше не считаются по цене deepseek-flash. «Последний запрос»/активная сессия
+  выбираются среди DeepSeek-строк. Старый индекс без `provider` — ошибка
+  «spend index is outdated: rebuild with current spend-index.mjs», а не нули.
+- Сторож Qwen `spend-alibaba.mjs`: фильтр по `provider = 'qwen'` (локальные
+  `ollama/qwen3.5:9b-local`, `qwen2.5:3b-instruct` не считаются расходом
+  Alibaba); добавлена цена `qwen3-vl-plus` (Singapore, Input≤32k: $0.2 вход /
+  $1.6 выход / $0.02 кэш-чтение). BSS-поля Qwen (`billUsd/billRub/todayRub/
+  yesterdayRub`) не менялись.
+- peer-зависимости и клиент не менялись.
+
+Проверено на AORUS 18.12.2026: `node scripts/test.mjs` → 7 ok, 0 fail (фильтр
+DeepSeek-строк в spendToday, qwen/ollama мимо, старый индекс → ошибка); индекс
+пересеян (131 769 строк, 351 файл), в `usage` модели `deepseek-flash`,
+`deepseek-v4-pro`, `qwen3.8-flash`, `qwen4-35b-a3b`, `qwen3.8-max`, `qwen4-max`,
+`qwen3-vl-plus`; `spend-alibaba.mjs --hours 24 --json` → qwen3.8-flash, `tokensRub 9.5`;
+декабрь по логам ≈ 2 344 ₽ (сходится с независимым сканом kven ≈ $28.1);
+`spendToday` на живом индексе → DeepSeek-only 11.29 CNY за сегодня.
+
+## 0.10.0 — 14.12.2026
+
+Qwen вынесен в отдельный плагин; стоимость DeepSeek — из SQLite-индекса расхода.
+
+- Qwen-код (readQwenMoney, поле `qwen` в /today-cost, qwenDataFile) удалён из
+  виджета — см. плагин dsh-qwen-widget (D:\Agents\work\deepseek_harness\dsh-qwen-widget).
+- Конфиг `spendDbPath` (spend.sqlite); /today-cost, /active-cost, /last-cost и
+  инструмент deepseek_billing читают `usage` из индекса (node:sqlite read-only)
+  вместо распаковки логов сессий. Декомпрессия 44 файлов (544 МБ zstd) за день
+  вешала хост (100% CPU, рост памяти) — теперь хост простаивает.
+- «Последний запрос» = цена последнего usage-ответа (границ ходов в индексе нет).
+- peer @deepseek-ai/dsh <0.4.0; react ^18 || ^19.
+
+Проверено: node --check lib/index.js lib/client.js; node scripts/test.mjs → 4 ok;
+стенд (копия профиля, отдельный экземпляр DSH 0.3.0-rc.2, оба плагина): хост 0 CPU/2 с,
+401 МБ, карточка DeepSeek 5.67 $ ≈ 470 ₽ / Qwen −26.87 $ ≈ 2 225 ₽.
+
 ## 0.9.0 — 14.12.2026
 
 Главное число в строке Qwen — сумма счёта за месяц («сколько держать»), а не «0 ₽ долг».

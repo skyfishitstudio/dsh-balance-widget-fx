@@ -6,17 +6,18 @@
  *
  * Проверяем то, что легко сломать при переносе на другую машину:
  *   - маршруты API не переименованы (клиент ходит по строкам);
- *   - конфиг собирается с дефолтами, а qwenDataFile доходит до хоста как есть;
- *   - пустой qwenDataFile выключает блок Qwen и не ломает карточку;
- *   - разбор файла сторожа устойчив к мусору и отсутствию полей;
+ *   - конфиг собирается с дефолтами;
  *   - версия в package.json совпадает с версией в README.
+ *
+ * Блок Qwen вынесен в отдельный плагин dsh-qwen-widget — его тесты живут там.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { API, Config, inject, name, readQwenMoney } from "../lib/index.js";
+import { DatabaseSync } from "node:sqlite";
+import { API, Config, inject, name, isDeepSeekSpendRow, spendToday } from "../lib/index.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const passed = [];
@@ -54,74 +55,11 @@ await check("плагин регистрируется под именами nam
 // --- конфиг ---
 await check("конфиг: дефолты на месте", () => {
 	const v = defaults();
-	assert.equal(v.qwenDataFile, "");
 	assert.equal(v.lowThreshold, 5);
 	assert.equal(v.criticalThreshold, 1);
 	assert.equal(v.balanceBaseURL, "https://api.deepseek.com");
-});
-
-await check("конфиг: qwenDataFile доходит до хоста без искажений", () => {
-	const value = "D:\\Work\\expenses\\qwen\\data.json";
-	assert.equal(Config["~standard"].validate({ qwenDataFile: value }).value.qwenDataFile, value);
-});
-
-await check("конфиг: пустой qwenDataFile не подменяется на чужой путь", () => {
-	assert.equal(Config["~standard"].validate({ qwenDataFile: "" }).value.qwenDataFile, "");
-});
-
-// --- разбор данных сторожа ---
-await check("readQwenMoney: пустой путь = блок выключен", async () => {
-	assert.equal(await readQwenMoney(""), null);
-	assert.equal(await readQwenMoney(undefined), null);
-});
-
-await check("readQwenMoney: читает счёт, долг и сутки", async () => {
-	const file = path.join(os.tmpdir(), "dshbw-test-" + process.pid + ".json");
-	fs.writeFileSync(file, JSON.stringify({
-		generatedAtMsk: "11.12.2026, 20:21",
-		bill: { month: "2026-12", usd: 20.037, rub: 1658 },
-		debt: { rub: 0 },
-		todayBill: { rub: 233, usd: 2.809, since: "2026-12-10 23:51" },
-		yesterdayBill: { rub: 400, usd: 4.861 },
-	}), "utf8");
-	try {
-		const q = await readQwenMoney(file);
-		assert.equal(q.month, "2026-12");
-		assert.equal(q.billUsd, 20.037);
-		assert.equal(q.billRub, 1658);
-		assert.equal(q.debtRub, 0);
-		assert.equal(q.todayRub, 233);
-		assert.equal(q.yesterdayRub, 400);
-		assert.equal(q.yesterdayUsd, 4.861);
-		assert.equal(q.since, "2026-12-10 23:51");
-		assert.equal(q.at, "11.12.2026, 20:21");
-	} finally {
-		fs.unlinkSync(file);
-	}
-});
-
-await check("readQwenMoney: битый файл не роняет карточку", async () => {
-	const file = path.join(os.tmpdir(), "dshbw-broken-" + process.pid + ".json");
-	fs.writeFileSync(file, "{ это не json", "utf8");
-	try {
-		assert.equal(await readQwenMoney(file), null);
-	} finally {
-		fs.unlinkSync(file);
-	}
-	assert.equal(await readQwenMoney(path.join(os.tmpdir(), "нет-такого-файла.json")), null);
-});
-
-await check("readQwenMoney: файл без полей отдаёт null-поля, а не падает", async () => {
-	const file = path.join(os.tmpdir(), "dshbw-empty-" + process.pid + ".json");
-	fs.writeFileSync(file, "{}", "utf8");
-	try {
-		const q = await readQwenMoney(file);
-		assert.equal(q.billRub, null);
-		assert.equal(q.debtRub, null);
-		assert.equal(q.todayRub, null);
-	} finally {
-		fs.unlinkSync(file);
-	}
+	assert.equal(v.qwenDataFile, undefined, "Qwen-полей в конфиге баланса быть не должно");
+	assert.equal(v.spendDbPath, "", "путь к SQLite-индексу расхода по умолчанию пуст");
 });
 
 // --- версия ---
@@ -131,6 +69,60 @@ await check("версия в package.json и README совпадает", () => {
 	const m = readme.match(/Версия:\s*([0-9]+\.[0-9]+\.[0-9]+)/);
 	assert.ok(m, "в README нет строки «Версия: x.y.z»");
 	assert.equal(m[1], pkg.version);
+});
+
+// --- индекс расхода: модель/провайдер и фильтр DeepSeek (18.12.2026) ---
+const USAGE_V2 = `CREATE TABLE usage (
+	file TEXT NOT NULL, seq INTEGER NOT NULL, session TEXT NOT NULL, time INTEGER NOT NULL,
+	model TEXT NOT NULL, provider TEXT NOT NULL DEFAULT '',
+	input INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, output INTEGER NOT NULL,
+	PRIMARY KEY (file, seq)
+)`;
+
+await check("isDeepSeekSpendRow: deepseek по провайдеру да, qwen/ollama/default нет", () => {
+	assert.equal(isDeepSeekSpendRow({ model: "deepseek-flash", provider: "deepseek-account" }), true);
+	assert.equal(isDeepSeekSpendRow({ model: "deepseek-v4-pro", provider: "deepseek-official" }), true);
+	assert.equal(isDeepSeekSpendRow({ model: "qwen3.8-flash", provider: "qwen" }), false);
+	assert.equal(isDeepSeekSpendRow({ model: "qwen3.5:9b-local", provider: "ollama" }), false);
+	assert.equal(isDeepSeekSpendRow({ model: "default", provider: "" }), false);
+	assert.equal(isDeepSeekSpendRow({ model: "deepseek-chat", provider: "" }), true);
+});
+
+await check("spendToday: в итог DeepSeek идут только DeepSeek-строки, Qwen мимо", async () => {
+	const dbPath = path.join(os.tmpdir(), "dshbw-spend-v2-" + process.pid + ".sqlite");
+	try {
+		const db = new DatabaseSync(dbPath);
+		db.exec(USAGE_V2);
+		db.exec("PRAGMA user_version = 2");
+		const ins = db.prepare("INSERT INTO usage (file, seq, session, time, model, provider, input, cache_read, cache_write, output) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+		const now = Date.now();
+		ins.run("f\\session-a\\session.v4.jsonl.zstd", 1, "session-a", now, "deepseek-flash", "deepseek-account", 1000000, 0, 0, 10000);
+		ins.run("f\\session-a\\session.v4.jsonl.zstd", 2, "session-a", now, "deepseek-v4-pro", "deepseek-official", 2000000, 500000, 0, 20000);
+		ins.run("f\\session-a\\session.v4.jsonl.zstd", 3, "session-a", now, "qwen3.8-flash", "qwen", 9000000, 0, 0, 90000);
+		ins.run("f\\session-a\\session.v4.jsonl.zstd", 4, "session-a", now, "qwen3.5:9b-local", "ollama", 800000, 0, 0, 8000);
+		db.close();
+		const res = await spendToday({ spendDbPath: dbPath }, "");
+		assert.equal(res.ok, true, res.error);
+		assert.equal(res.value.all.inputTokens, 1000000 + 2000000 + 500000);
+		assert.equal(res.value.all.outputTokens, 30000);
+		assert.ok(res.value.all.cost > 0);
+	} finally {
+		try { fs.rmSync(dbPath, { force: true }); } catch { /* */ }
+	}
+});
+
+await check("spendToday: старый индекс без provider — ошибка, а не нули", async () => {
+	const dbPath = path.join(os.tmpdir(), "dshbw-spend-v1-" + process.pid + ".sqlite");
+	try {
+		const db = new DatabaseSync(dbPath);
+		db.exec("CREATE TABLE usage (file TEXT NOT NULL, seq INTEGER NOT NULL, session TEXT NOT NULL, time INTEGER NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, output INTEGER NOT NULL, PRIMARY KEY (file, seq))");
+		db.close();
+		const res = await spendToday({ spendDbPath: dbPath }, "");
+		assert.equal(res.ok, false);
+		assert.match(res.error, /outdated/);
+	} finally {
+		try { fs.rmSync(dbPath, { force: true }); } catch { /* */ }
+	}
 });
 
 // --- итог ---
