@@ -4,7 +4,7 @@
 левого сайдбара. Суммы в трёх валютах — **¥, $ и ₽**; видно остаток и сколько
 потрачено за сегодня.
 
-Версия: 0.12.1
+Версия: 0.13.0
 
 Одна карточка в подвале сайдбара — две строки: DeepSeek и Qwen (счёт Alibaba).
 Блок Qwen возвращён в этот же плагин (0.12.0); отдельный `dsh-qwen-widget`
@@ -73,6 +73,10 @@ model, provider, input, cache_read, cache_write, output)`. `model`/`provider`
 хоста) и считает цену строк тем же прайсом с пик/непик, что и раньше. Если файла
 нет или путь пуст — маршруты стоимости отвечают ошибкой, карточка показывает «—».
 
+Для других машин в пакет входит локальный `scripts/spend-index.mjs` (см. раздел
+«Локальный индекс на не-AORUS машине»): он пишет ту же схему v2 из локальных
+логов `~/.dsh/sessions` этой машины.
+
 ## Маршруты (только loopback)
 
 | маршрут | что отдаёт |
@@ -94,7 +98,93 @@ model, provider, input, cache_read, cache_write, output)`. `model`/`provider`
 dsh plugin --profile desktop add link:/путь/к/dsh-balance-widget-fx
 ```
 
-После установки перезапустить DSH: клиентский бандл подхватывается только при старте.
+На машинах из реестра — установка/обновление через plugin-updates (Verdaccio, тег
+`next`). После установки/обновления перезагрузить плагин тумблером в «Плагинах»
+(`plugin_manager set_plugin enabled:false → true`); перезапуск всего DSH не нужен.
+Плагин `dsh-qwen-widget` с 0.12.0 упразднён — Qwen входит в эту же карточку;
+если он ещё включён на машине, выключите его.
+
+## Локальный индекс на не-AORUS машине (сервер, офис, отдельный ПК)
+
+Логи сессий у каждой машины свои, поэтому AORUS-индекс другим не подходит — покажет
+чужой расход. На каждой машине свой `spend.sqlite` из её логов. В пакете —
+`scripts/spend-index.mjs`: модель не вызывает, токенов 0, в host-потоке DSH не
+работает (запуск по таймеру/вручную), читает `assistant/message.data.usage`, модель
+и провайдера берёт из `data.message.source`.
+
+1. Первый запуск (по умолчанию логи `~/.dsh/sessions`, база `~/.dsh/spend.sqlite`;
+   на Windows `%USERPROFILE%\.dsh\...`):
+
+   ```bash
+   node node_modules/dsh-balance-widget-fx/scripts/spend-index.mjs
+   # или явно пути:
+   node scripts/spend-index.mjs --sessions "$HOME/.dsh/sessions" --db "$HOME/.dsh/spend.sqlite"
+   ```
+
+   Скрипт печатает JSON `{ok,db,files,skipped,appended,rebuilt,rows,totalUsageRows}`.
+   Поддерживаются `session.*.jsonl.zstd` и `session.*.jsonl`; zstd-логи читаются
+   инкрементально (только новые кадры, переписанный лог пересобирается). Нужен Node
+   `>=22.15` или `>=24` (встроенные zstd и `node:sqlite`). Переменные окружения
+   `DSH_HOME`, `DSH_SESSIONS_DIR`, `SPEND_DB` поддерживаются, флаги `--db`,
+   `--sessions` приоритетнее.
+2. Пропишите тот же путь в профиле (`cordis.patch.yml` или панель настроек плагина),
+   запись `id: balance-widget-fx`:
+
+   ```yaml
+   - id: balance-widget-fx
+     name: "dsh-balance-widget-fx"
+     config:
+       spendDbPath: '/home/<user>/.dsh/spend.sqlite'   # Windows: 'C:\Users\<user>\.dsh\spend.sqlite'
+   ```
+
+   `qwenDataFile` задавать не обязательно: если его нет, строка Qwen берёт общий
+   JSON с портала (`qwenDataUrl`). Если `spendDbPath` пуст или файла нет,
+   `/api/dsh-balance/today-cost` отвечает 502 с подсказкой запустить
+   `scripts/spend-index.mjs`, карточка показывает «—».
+3. Таймер на 5 минут (вне host-потока DSH).
+
+   **Linux, systemd --user:** скопируйте скрипт в `~/.dsh/bin/spend-index.mjs`.
+   `~/.config/systemd/user/spend-index.service`:
+
+   ```ini
+   [Unit]
+   Description=DSH spend index (local spend.sqlite)
+   [Service]
+   Type=oneshot
+   ExecStart=/usr/bin/env node %h/.dsh/bin/spend-index.mjs --sessions %h/.dsh/sessions --db %h/.dsh/spend.sqlite
+   Nice=19
+   IOSchedulingClass=idle
+   ```
+
+   `~/.config/systemd/user/spend-index.timer`:
+
+   ```ini
+   [Unit]
+   Description=Refresh DSH spend index every 5 min
+   [Timer]
+   OnCalendar=*:0/5
+   Persistent=true
+   [Install]
+   WantedBy=timers.target
+   ```
+
+   Затем: `systemctl --user daemon-reload && systemctl --user enable --now spend-index.timer`.
+
+   **Windows, Планировщик заданий (от имени пользователя):**
+
+   ```powershell
+   $node = (Get-Command node).Source
+   $script = "C:\путь\к\dsh-balance-widget-fx\scripts\spend-index.mjs"
+   $action = New-ScheduledTaskAction -Execute $node -Argument "`"$script`"" -WorkingDirectory (Split-Path $script)
+   $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+   Register-ScheduledTask -TaskName "DSH spend index" -Action $action -Trigger $trigger -User $env:USERNAME
+   ```
+
+4. Проверка после настройки: `node scripts/spend-index.mjs` → `ok:true`,
+   `totalUsageRows > 0`; `GET /api/dsh-balance/today-cost?session=<id>` → 200,
+   `all.cost > 0` (и `workspace.cost` для текущей сессии); после правки
+   `spendDbPath` перезагрузите плагин. Индекс хоста-сборщика (AORUS) для других
+   машин не копировать.
 
 ## Проверка
 

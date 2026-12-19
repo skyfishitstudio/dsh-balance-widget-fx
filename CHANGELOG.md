@@ -6,6 +6,29 @@
 
 
 
+## 0.13.0 — 19.12.2026
+
+Локальный индексатор в пакете и инструкция для машин, кроме AORUS (T227).
+
+- В пакет добавлен `scripts/spend-index.mjs` — автономный локальный индексатор
+  расхода DeepSeek: читает только локальные `$DSH_HOME/sessions/**.session.*.jsonl.zstd`
+  и `.jsonl`, пишет `usage` схемы v2 (`PRAGMA user_version=2`, `provider`/`model` из
+  `data.message.source`) и служебную таблицу `spend_files` (size/mtime/offset).
+  Пути настраиваются `--db`, `--sessions`, `DSH_HOME`, `DSH_SESSIONS_DIR`, `SPEND_DB`;
+  по умолчанию `~/.dsh/sessions` → `~/.dsh/spend.sqlite`. zstd-логи читаются
+  инкрементально по кадрам; модель не вызывается, в host-потоке DSH не работает.
+  Чужие таблицы (например `files` серверного индексатора T207) не трогаются; в базе
+  с `usage` без `provider` таблица пересеивается.
+- README: раздел «Локальный индекс на не-AORUS машине» — первые шаги, `spendDbPath`
+  в профиле, таймеры (systemd --user с `Nice=19`/`IOSchedulingClass=idle`, Task Scheduler
+  Windows на 5 минут), проверка `today-cost` (`200`, `all.cost > 0`). Установка/перезагрузка
+  через `plugin_manager` (DSH не перезапускаем); `dsh-qwen-widget` не нужен.
+- Ошибка отсутствующего индекса теперь содержит подсказку: запустить
+  `node scripts/spend-index.mjs` и прописать локальный `spendDbPath`.
+- Тест `scripts/test.mjs`: `scripts/spend-index.mjs` на временном zstd-логе создаёт
+  usage v2 с моделями/провайдерами из `message.source`, второй прогон пропускает
+  неизменённый файл (12 ok).
+
 ## 0.12.1 — 18.12.2026
 
 Проверка загрузки и разбор прошлых падений; поведение карточки как в 0.12.0.

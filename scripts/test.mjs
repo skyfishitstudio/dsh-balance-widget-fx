@@ -12,9 +12,11 @@
  * Блок Qwen вынесен в отдельный плагин dsh-qwen-widget — его тесты живут там.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { API, Config, apply, inject, name, isDeepSeekSpendRow, qwenMoneyFromData, readQwenMoney, spendToday } from "../lib/index.js";
@@ -230,6 +232,48 @@ await check("spendToday: старый индекс без provider — ошиб�
 		assert.match(res.error, /outdated/);
 	} finally {
 		try { fs.rmSync(dbPath, { force: true }); } catch { /* */ }
+	}
+});
+
+// --- поставляемый индексатор: локальный spend.sqlite на любой машине ---
+await check("scripts/spend-index.mjs: zstd-лог → usage v2 (deepseek+qwen, provider из source)", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dshbw-index-"));
+	try {
+		const sessions = path.join(dir, "sessions");
+		const sessDir = path.join(sessions, "--proj--", "session-abc");
+		fs.mkdirSync(sessDir, { recursive: true });
+		const log = path.join(sessDir, "session.v4.jsonl.zstd");
+		const now = Date.now();
+		const line1 = JSON.stringify({ type: "assistant/message", seq: 1, time: now - 1000, data: { usage: { inputTokens: 100, cacheReadTokens: 20, cacheWriteTokens: 5, outputTokens: 30 }, message: { source: { provider: "deepseek-account", model: "deepseek-flash" } } } });
+		const line2 = JSON.stringify({ type: "assistant/message", seq: 2, time: now, data: { usage: { inputTokens: 50, cacheReadTokens: 0, outputTokens: 10 }, message: { source: { provider: "qwen", model: "qwen3.8-flash" } } } });
+		fs.writeFileSync(log, Buffer.concat([zlib.zstdCompressSync(Buffer.from(line1 + "\n")), zlib.zstdCompressSync(Buffer.from(line2 + "\n"))]));
+		const dbPath = path.join(dir, "spend.sqlite");
+		const script = path.join(root, "scripts", "spend-index.mjs");
+		const run = () => {
+			const r = spawnSync(process.execPath, [script, "--sessions", sessions, "--db", dbPath], { encoding: "utf8" });
+			assert.equal(r.status, 0, r.stderr || r.stdout);
+			return JSON.parse(r.stdout.trim().split("\n").pop());
+		};
+		const first = run();
+		assert.equal(first.ok, true);
+		assert.equal(first.files, 1);
+		assert.equal(first.rows, 2);
+		const db = new DatabaseSync(dbPath, { readOnly: true });
+		assert.equal(db.prepare("PRAGMA user_version").get().user_version, 2);
+		const rows = db.prepare("select session, model, provider, input, output from usage order by seq").all();
+		assert.equal(rows.length, 2);
+		assert.equal(rows[0].model, "deepseek-flash");
+		assert.equal(rows[0].provider, "deepseek-account");
+		assert.equal(rows[1].model, "qwen3.8-flash");
+		assert.equal(rows[1].provider, "qwen");
+		assert.equal(rows[1].session, "session-abc");
+		db.close();
+		const second = run();
+		assert.equal(second.ok, true);
+		assert.equal(second.skipped, 1);
+		assert.equal(second.rows, 0);
+	} finally {
+		try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* */ }
 	}
 });
 
