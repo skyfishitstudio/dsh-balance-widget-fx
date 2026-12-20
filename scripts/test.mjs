@@ -235,6 +235,38 @@ await check("spendToday: старый индекс без provider — ошиб�
 	}
 });
 
+// --- выбор кошелька: нулевой CNY не должен скрывать живые USD (20.12.2026) ---
+await check("client displayBalance: CNY 0.00 + USD 21.96 → показывает USD, не ноль", async () => {
+	const vm = await import("node:vm");
+	let captured;
+	const sandbox = {
+		window: { __ModuleLoader__: { load: (m) => { captured = m; } } },
+		fetch: async () => ({ ok: false }),
+		console,
+		setTimeout,
+		clearTimeout
+	};
+	vm.runInNewContext(fs.readFileSync(path.join(root, "lib", "client.js"), "utf8"), sandbox);
+	const stub = () => ({});
+	const mod = captured.factory((name) => {
+		if (name === "react/jsx-runtime") return { jsx: stub, jsxs: stub };
+		if (name === "react-dom") return { createPortal: stub };
+		if (name === "react") return { useState: () => [null, () => {}] };
+		return {};
+	});
+	const chosen = mod.__displayBalance([
+		{ currency: "CNY", total_balance: "0.00", granted_balance: "0.00", topped_up_balance: "0.00" },
+		{ currency: "USD", total_balance: "21.96", granted_balance: "0.00", topped_up_balance: "21.96" }
+	]);
+	assert.equal(chosen.currency, "USD");
+	assert.equal(chosen.total, 21.96);
+	const zero = mod.__displayBalance([
+		{ currency: "USD", total_balance: "0.00" },
+		{ currency: "CNY", total_balance: "0.00" }
+	]);
+	assert.equal(zero.currency, "CNY");
+});
+
 // --- поставляемый индексатор: локальный spend.sqlite на любой машине ---
 await check("scripts/spend-index.mjs: zstd-лог → usage v2 (deepseek+qwen, provider из source)", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dshbw-index-"));
