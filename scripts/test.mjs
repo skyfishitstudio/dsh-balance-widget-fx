@@ -87,6 +87,7 @@ await check("qwenMoneyFromData: поля сторожа → вторая стр�
 	assert.equal(q.billUsd, 40.811);
 	assert.equal(q.billRub, 3399);
 	assert.equal(q.debtRub, 0);
+	assert.equal(q.debtUsd, null, "старый data.json без debt.usd не ломает разбор");
 	assert.equal(q.todayRub, 18);
 	assert.equal(q.yesterdayRub, 908);
 	assert.equal(q.since, "2026-12-17 23:21");
@@ -265,6 +266,81 @@ await check("client displayBalance: CNY 0.00 + USD 21.96 → показывае�
 		{ currency: "CNY", total_balance: "0.00" }
 	]);
 	assert.equal(zero.currency, "CNY");
+});
+
+// --- 27.12.2026: нижняя панель не подменяет юани долларами ---
+await check("client formatBalanceFooter/daysLeftLabel: CNY считается по курсу CNY, USD — по курсу USD", async () => {
+	const vm = await import("node:vm");
+	let captured;
+	const sandbox = {
+		window: { __ModuleLoader__: { load: (m) => { captured = m; } } },
+		fetch: async () => ({ ok: false }),
+		console,
+		setTimeout,
+		clearTimeout
+	};
+	vm.runInNewContext(fs.readFileSync(path.join(root, "lib", "client.js"), "utf8"), sandbox);
+	const stub = () => ({});
+	const mod = captured.factory((name) => {
+		if (name === "react/jsx-runtime") return { jsx: stub, jsxs: stub };
+		if (name === "react-dom") return { createPortal: stub };
+		if (name === "react") return { useState: () => [null, () => {}] };
+		return {};
+	});
+	const rub = (n) => Math.round(n).toLocaleString("ru-RU") + " ₽";
+	const cny = mod.__displayBalance([{ currency: "CNY", total_balance: "100.00" }]);
+	const usd = mod.__displayBalance([{ currency: "USD", total_balance: "10.00" }]);
+	assert.equal(mod.__formatBalanceFooter(cny), "¥100 ≈ " + rub(1216));
+	assert.equal(mod.__formatBalanceFooter(usd), "$10 ≈ " + rub(813));
+	assert.ok(!mod.__formatBalanceFooter(cny).includes("$"), "CNY не должен печататься как доллар");
+	const noon = new Date(2026, 11, 27, 12, 0, 0);
+	assert.equal(mod.__daysLeftLabel(cny, 1, noon), "хватит ~50 дн");
+	assert.equal(mod.__daysLeftLabel(usd, 1, noon), "хватит ~33 дн");
+	assert.equal(mod.__daysLeftLabel(cny, 0, noon), "");
+});
+
+// --- T329 (25.12.2026): строка Qwen показывает долг (debt), а не счёт за месяц (bill) ---
+await check("qwenMoneyFromData: отдаёт debt.usd/debt.rub и отдельно bill; клиент qwenMain показывает долг", async () => {
+	const qd = qwenMoneyFromData({
+		generatedAtMsk: "25.12.2026, 16:39",
+		bill: { month: "2026-12", usd: 50.047, rub: 4106 },
+		debt: { usd: 61.01, rub: 5006, source: "balance" },
+		todayBill: { rub: 491, usd: 5.987, since: "2026-12-24 23:34" },
+		balance: { availableUsd: -61.01 }
+	});
+	assert.equal(qd.debtUsd, 61.01);
+	assert.equal(qd.debtRub, 5006);
+	assert.equal(qd.debtSource, "balance");
+	assert.equal(qd.billUsd, 50.047);
+	assert.equal(qd.billRub, 4106);
+
+	const vm = await import("node:vm");
+	let captured;
+	const sandbox = {
+		window: { __ModuleLoader__: { load: (m) => { captured = m; } } },
+		fetch: async () => ({ ok: false }),
+		console,
+		setTimeout,
+		clearTimeout
+	};
+	vm.runInNewContext(fs.readFileSync(path.join(root, "lib", "client.js"), "utf8"), sandbox);
+	const stub = () => ({});
+	const mod = captured.factory((name) => {
+		if (name === "react/jsx-runtime") return { jsx: stub, jsxs: stub };
+		if (name === "react-dom") return { createPortal: stub };
+		if (name === "react") return { useState: () => [null, () => {}] };
+		return {};
+	});
+	const rub = (n) => Math.round(n).toLocaleString("ru-RU") + " ₽";
+	assert.equal(mod.__qwenMain({ ...qd, at: "25.12.2026, 16:39" }), "−61.01 $ ≈ " + rub(5006), "долг из debt, не bill 50.05");
+	assert.ok(!mod.__qwenMain({ ...qd }).includes("50.05"), "счёт за месяц не подставляется вместо долга");
+	assert.equal(mod.__qwenMain({ debtUsd: 0, debtRub: 0, billUsd: 50.047, billRub: 4106 }), "долг 0 $");
+	assert.equal(mod.__qwenMain({ billUsd: 40.811, billRub: 3399 }), "−40.81 $ ≈ " + rub(3399), "старые данные без debt.usd — прежний fallback на счёт");
+	assert.equal(mod.__qwenMain(null), "—");
+	const title = mod.__qwenTitle({ ...qd, at: "25.12.2026, 16:39", since: "2026-12-24 23:34" });
+	assert.ok(title.includes("долг: −$61.01"), "в подсказке — долг: " + title);
+	assert.ok(title.includes("счёт Alibaba за 2026-12: $50.05"), "в подсказке — счёт за месяц: " + title);
+	assert.ok(title.includes("потребление за месяц, не остаток к оплате"), "счёт подписан как потребление");
 });
 
 // --- поставляемый индексатор: локальный spend.sqlite на любой машине ---
