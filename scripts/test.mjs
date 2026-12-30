@@ -339,6 +339,10 @@ await check("qwenMoneyFromData: отдаёт debt.usd/debt.rub и отдельн
 	assert.equal(mod.__qwenMain(null), "—");
 	const title = mod.__qwenTitle({ ...qd, at: "25.12.2026, 16:39", since: "2026-12-24 23:34" });
 	assert.ok(title.includes("долг: −$61.01"), "в подсказке — долг: " + title);
+	assert.ok(title.includes("минус баланса Alibaba, BSS"), "balance — прежняя подпись: " + title);
+	const titleOut = mod.__qwenTitle({ ...qd, debtSource: "outstanding" });
+	assert.ok(titleOut.includes("остаток к оплате по счёту Alibaba"), "outstanding — новая подпись: " + titleOut);
+	assert.ok(!titleOut.includes("минус баланса Alibaba"), "outstanding не подписывается как минус баланса");
 	assert.ok(title.includes("счёт Alibaba за 2026-12: $50.05"), "в подсказке — счёт за месяц: " + title);
 	assert.ok(title.includes("потребление за месяц, не остаток к оплате"), "счёт подписан как потребление");
 });

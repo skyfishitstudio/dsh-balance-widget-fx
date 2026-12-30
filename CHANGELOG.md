@@ -6,6 +6,20 @@
 
 
 
+## 0.13.4 — 30.12.2026
+
+Строка Qwen: долг снова виден, когда он есть.
+
+- Долг в `debt.usd`/`debt.rub` сторож теперь считает как неоплаченный остаток счёта Alibaba
+  (`OutstandingAmount`, `QueryBillOverview`), а не только как минус доступного баланса:
+  `AvailableAmount` бывает 0.00 при непогашенном остатке (30.12.2026: остаток 17.36 $).
+  Строка Qwen берёт `debt.usd`/`debt.rub` и показывает `−17.36 $ ≈ 1 424 ₽`.
+- Подсказка строки Qwen: при `debtSource: "outstanding"` — «остаток к оплате по счёту Alibaba»
+  вместо «минус баланса Alibaba, BSS».
+- Тест `scripts/test.mjs`: подпись для `outstanding`; всего 15 ok, 0 fail.
+- Проверено: `node --check lib/client.js`; `node scripts/test.mjs` → 15 ok, 0 fail;
+  живой `data.json` 30.12: `debt.usd` 17.36 → `qwenMain` «−17.36 $ ≈ 1 424 ₽».
+
 ## 0.13.3 — 28.12.2026
 
 Совместимость с DSH 0.4.0-rc.1: для 0.4+ снята верхняя граница peerDependencies.
