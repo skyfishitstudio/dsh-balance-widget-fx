@@ -347,6 +347,45 @@ await check("qwenMoneyFromData: отдаёт debt.usd/debt.rub и отдельн
 	assert.ok(title.includes("потребление за месяц, не остаток к оплате"), "счёт подписан как потребление");
 });
 
+// --- T620/T621 (01.01.2027): цвет метки Qwen по статусу доступа balance.access ---
+await check("qwenMoneyFromData: access из balance.access; клиент: красный/зелёный/серый + подсказка", async () => {
+	const acc = { ok: false, status: 400, message: "Access denied", at: "2027-01-01T17:18:13.743Z" };
+	assert.deepEqual(qwenMoneyFromData({ balance: { access: acc } }).access, acc);
+	assert.equal(qwenMoneyFromData({ balance: { access: { ok: true } } }).access.ok, true);
+	assert.equal(qwenMoneyFromData({ balance: { access: {} } }).access.ok, null, "access без ok → null (серый)");
+	assert.equal(qwenMoneyFromData({}).access ?? null, null, "нет balance → access null");
+	assert.equal(qwenMoneyFromData({ balance: { available: 0 } }).access ?? null, null, "нет access → null");
+	const vm = await import("node:vm");
+	let captured;
+	const sandbox = {
+		window: { __ModuleLoader__: { load: (m) => { captured = m; } } },
+		fetch: async () => ({ ok: false }),
+		console,
+		setTimeout,
+		clearTimeout
+	};
+	vm.runInNewContext(fs.readFileSync(path.join(root, "lib", "client.js"), "utf8"), sandbox);
+	const stub = () => ({});
+	const mod = captured.factory((name) => {
+		if (name === "react/jsx-runtime") return { jsx: stub, jsxs: stub };
+		if (name === "react-dom") return { createPortal: stub };
+		if (name === "react") return { useState: () => [null, () => {}] };
+		return {};
+	});
+	assert.equal(mod.__qwenAccessColor({ access: { ok: false } }), "#f87171", "доступ закрыт — красный");
+	assert.equal(mod.__qwenAccessColor({ access: { ok: true } }), "#4ade80", "доступ есть — зелёный");
+	assert.equal(mod.__qwenAccessColor({ access: { ok: null } }), "var(--dsw-alias-label-tertiary)", "ok=null — серый");
+	assert.equal(mod.__qwenAccessColor({ access: {} }), "var(--dsw-alias-label-tertiary)", "старые данные без ok — серый");
+	assert.equal(mod.__qwenAccessColor({ access: null, accessOk: true }), "var(--dsw-alias-label-tertiary)", "нет access — серый (даже если есть устаревшее поле)");
+	assert.equal(mod.__qwenAccessColor(null), "var(--dsw-alias-label-tertiary)", "qwen=null — серый");
+	const tClosed = mod.__qwenTitle({ access: acc });
+	assert.ok(tClosed.includes("доступ к Qwen закрыт (400), проверка 01.01, 20:18"), "подсказка: закрыт/статус/время: " + tClosed);
+	const tOpen = mod.__qwenTitle({ access: { ok: true, status: 200, at: "2027-01-01T17:18:13.743Z" } });
+	assert.ok(tOpen.includes("доступ к Qwen есть (200), проверка 01.01, 20:18"), "подсказка: есть/статус/время: " + tOpen);
+	assert.ok(!mod.__qwenTitle({ access: null }).includes("доступ к Qwen"), "без статуса подсказка без доступа");
+	assert.ok(!mod.__qwenTitle({ access: { ok: null } }).includes("доступ к Qwen"), "ok=null — подсказка без доступа");
+});
+
 // --- поставляемый индексатор: локальный spend.sqlite на любой машине ---
 await check("scripts/spend-index.mjs: zstd-лог → usage v2 (deepseek+qwen, provider из source)", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dshbw-index-"));

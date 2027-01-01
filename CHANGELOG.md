@@ -6,6 +6,20 @@
 
 
 
+## 0.13.5 — 01.01.2027
+
+Строка Qwen показывает доступ к моделям цветом.
+
+- Метка «Qwen» в карточке: красная (`#f87171`) при `balance.access.ok: false` (доступ к моделям
+  закрыт, например 400 overdue-payment), зелёная (`#4ade80`) при `true`, серая
+  (`var(--dsw-alias-label-tertiary)`, как раньше) — если статуса в данных нет.
+- `qwenMoneyFromData` пробрасывает `access: {ok, status, message, at}` из `data.json → balance.access`;
+  клиент красит метку через `qwenAccessColor`. В подсказке — «доступ к Qwen есть/закрыт (статус),
+  проверка ДД.ММ, ЧЧ:ММ» (время МСК), чтобы было видно, когда сторож последний раз проверял доступ.
+- Тест `scripts/test.mjs`: 16 ok, 0 fail (3 состояния цвета + `qwen=null`/старые данные + проброс access из data.json + подсказка).
+- Проверено: `node --check lib/index.js lib/client.js`; `node scripts/test.mjs` → 16 ok, 0 fail;
+  живой `data.json` 01.01.2027 20:18 (`access.ok=false`) → метка красная.
+
 ## 0.13.4 — 30.12.2026
 
 Строка Qwen: долг снова виден, когда он есть.
